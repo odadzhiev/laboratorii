@@ -1,0 +1,68 @@
+#!/usr/sbin/nft -f
+# МИС, Час 9. Защитна стена на gw за AGROTECH
+# Ред на работа: матрица на потоците -> правило с коментар "изискване N" -> proba разрешено и забранено -> zhurnal.
+# Прилагане: sudo ./postroi-segmenti.sh probvai moi.nft   (връща старото след 60 s без потвърждение)
+
+flush ruleset
+
+# ВАЖНО: провери, че MGMT е интерфейсът на gw, през който го управляваш.
+# Виж го с:  sudo ./postroi-segmenti.sh skelet | head  (реда define MGMT) или  ip -br addr
+define MGMT = "enp0s3"
+
+define IF_HQ       = "v-hq"
+define IF_STZAGORA = "v-stzagora"
+define IF_HASKOVO  = "v-haskovo"
+define IF_INET     = "v-inet"
+
+define NET_HQ       = 10.50.0.0/24
+define NET_STZAGORA = 10.51.0.0/24
+define NET_HASKOVO  = 10.52.0.0/24
+define NET_INET     = 203.0.113.0/24
+
+table inet firma {
+    chain input {
+        # трафик КЪМ самия gw
+        type filter hook input priority filter; policy drop;
+        ct state established,related accept
+        ct state invalid drop
+        iifname "lo" accept
+        iifname $MGMT tcp dport 22 accept comment "управление на gw (SSH от лаптопа)"
+        counter log prefix "[AGROTECH-IN-DROP] "
+    }
+
+    chain forward {
+        # трафик ПРЕЗ gw, между сегментите: тук е сегментацията
+        type filter hook forward priority filter; policy drop;
+        ct state established,related accept
+        ct state invalid drop
+
+        # изискване 1: Field IoT гейтуейтите пращат UDP данни към Collector 10.50.0.10:5000
+        iifname { $IF_STZAGORA, $IF_HASKOVO } ip daddr 10.50.0.10 udp dport 5000 accept comment "изискване 1: IoT данни към Collector (UDP 5000)"
+
+        # изискване 2: само HQ SSH-ва към Field гейтуейтите на 8022
+        iifname $IF_HQ ip saddr $NET_HQ ip daddr { 10.51.0.20, 10.52.0.20 } tcp dport 8022 accept comment "изискване 2: SSH от HQ към Field gw (8022)"
+
+        # изискване 4: ICMP (ping) от HQ към Field за мониторинг
+        iifname $IF_HQ ip saddr $NET_HQ oifname { $IF_STZAGORA, $IF_HASKOVO } ip protocol icmp accept comment "изискване 4: ICMP от HQ към Field (мониторинг)"
+
+        # изискване 5 (покрива и 3): всякакъв TCP Field->HQ е забранен (само UDP е позволен);
+        # това блокира и достъпа на Field до Config Server 10.50.0.10:8022
+        iifname { $IF_STZAGORA, $IF_HASKOVO } oifname $IF_HQ meta l4proto tcp counter log prefix "[AGROTECH-FIELD-TCP-DROP] " drop comment "изискване 5/3: Field->HQ TCP забранен (вкл. Config Server 8022)"
+
+        counter log prefix "[AGROTECH-DROP] "
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
+
+table ip nat {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+    }
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        # Няма изискване за интернет достъп на вътрешните сегменти -> няма masquerade.
+    }
+}
