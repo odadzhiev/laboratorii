@@ -1,12 +1,5 @@
-#!/usr/sbin/nft -f
-# МИС, Час 9. Защитна стена на gw за AGROTECH
-# Ред на работа: матрица на потоците -> правило с коментар "изискване N" -> proba разрешено и забранено -> zhurnal.
-# Прилагане: sudo ./postroi-segmenti.sh probvai moi.nft   (връща старото след 60 s без потвърждение)
-
 flush ruleset
 
-# ВАЖНО: провери, че MGMT е интерфейсът на gw, през който го управляваш.
-# Виж го с:  sudo ./postroi-segmenti.sh skelet | head  (реда define MGMT) или  ip -br addr
 define MGMT = "enp0s3"
 
 define IF_HQ       = "v-hq"
@@ -31,7 +24,6 @@ table inet firma {
     }
 
     chain forward {
-        # трафик ПРЕЗ gw, между сегментите: тук е сегментацията
         type filter hook forward priority filter; policy drop;
         ct state established,related accept
         ct state invalid drop
